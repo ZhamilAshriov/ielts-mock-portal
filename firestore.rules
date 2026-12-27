@@ -1,0 +1,113 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data; }
+    function isStaff() { return signedIn() && me().active == true && me().role in ['admin', 'teacher']; }
+    function isAdmin() { return signedIn() && me().active == true && me().role == 'admin'; }
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // Who each account is. Only the admin creates or changes accounts.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isStaff());
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid && changedOnly(['activeEntry', 'clock']));
+    }
+
+    // Turns a full name into its hidden login address. Can be looked up one name at a time, never listed.
+    match /logins/{key} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /students/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isStaff());
+      allow write: if isAdmin();
+    }
+
+    match /exams/{examId} {
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isStaff() && changedOnly(['status']));
+
+      match /private/{doc} {          // the exam password
+        allow read: if isStaff();
+        allow write: if isAdmin();
+      }
+      match /rooms/{room} {           // one per cabinet
+        allow read: if signedIn();
+        allow create, delete: if isAdmin();
+        allow update: if isStaff();
+      }
+    }
+
+    // The title is visible; questions open only while the student's cabinet is taking that section;
+    // the answer key is never sent to a student.
+    match /variants/{vid} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+
+      match /private/{doc} {
+        allow read: if isStaff() || (doc == 'content' && signedIn() && mayOpen(vid));
+        allow write: if isAdmin();
+      }
+    }
+    function mayOpen(vid) {
+      let entry = get(/databases/$(db)/documents/entries/$(me().activeEntry)).data;
+      let room = get(/databases/$(db)/documents/exams/$(entry.examId)/rooms/$(entry.room)).data;
+      return entry.uid == request.auth.uid && entry.banned == false
+        && room.state == 'running' && entry.variants[room.section] == vid;
+    }
+
+    // One per student per exam.
+    match /entries/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isStaff());
+      allow create: if signedIn() && validEntry(id, request.resource.data);
+      allow update: if isStaff()
+        || (signedIn() && resource.data.uid == request.auth.uid && resource.data.banned == false
+            && changedOnly(['lastSeen', 'answered', 'warnings', 'lastWarning', 'ready']));
+      allow delete: if isAdmin();
+
+      match /answers/{section} {
+        allow read: if signedIn() && (get(/databases/$(db)/documents/entries/$(id)).data.uid == request.auth.uid || isStaff());
+        allow create, update: if signedIn() && mayAnswer(id, section);
+        allow delete: if isAdmin();
+      }
+    }
+    function validEntry(id, e) {
+      let user = me();
+      let exam = get(/databases/$(db)/documents/exams/$(e.examId)).data;
+      let room = get(/databases/$(db)/documents/exams/$(e.examId)/rooms/$(e.room)).data;
+      return user.active == true && user.role == 'student'
+        && id == e.examId + '_' + user.studentId
+        && e.keys().hasOnly(['examId', 'studentId', 'uid', 'name', 'room', 'code', 'variants', 'extraMin', 'banned', 'warnings', 'answered', 'ready', 'lastSeen', 'createdAt'])
+        && e.uid == request.auth.uid && e.studentId == user.studentId && e.name == user.name
+        && exam.status == 'open'
+        && e.code == get(/databases/$(db)/documents/exams/$(e.examId)/private/code).data.code
+        && e.variants.listening == room.listeningVariant
+        && e.variants.reading in exam.variants.reading
+        && e.variants.writing in exam.variants.writing
+        && e.extraMin == {'listening': 0, 'reading': 0, 'writing': 0}
+        && e.banned == false;
+    }
+    // Answers are accepted only during the student's own section, plus 2 minutes for a slow connection.
+    function mayAnswer(id, section) {
+      let entry = get(/databases/$(db)/documents/entries/$(id)).data;
+      let room = get(/databases/$(db)/documents/exams/$(entry.examId)/rooms/$(entry.room)).data;
+      return entry.uid == request.auth.uid && entry.banned == false
+        && room.section == section
+        && request.time < room.startedAt + duration.value(room.durationMin + entry.extraMin[section] + 2, 'm');
+    }
+
+    match /marks/{id} {
+      allow read: if signedIn()
+        && ((resource.data.uid == request.auth.uid && resource.data.released == true) || isStaff());
+      allow create, update: if isStaff();
+      allow delete: if isAdmin();
+    }
+  }
+}

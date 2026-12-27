@@ -1,0 +1,7 @@
+{
+  "section": "writing", "title": "Writing sample", "durationMin": 60,
+  "parts": [
+    { "title": "Writing Task 1", "text": "You should spend about 20 minutes on this task.\n**The table shows how many people used a town library in three years.**\nSummarise the information by selecting and reporting the main features, and make comparisons where relevant.\nWrite at least 150 words.\n- 2005: 12,000 adults and 9,000 children\n- 2015: 8,000 adults and 11,000 children\n- 2025: 10,000 adults and 16,000 children" },
+    { "title": "Writing Task 2", "text": "You should spend about 40 minutes on this task.\n**Some people think schools should teach children how to manage money. Others believe this is the job of parents.**\nDiscuss both views and give your own opinion.\nWrite at least 250 words." }
+  ]
+}
