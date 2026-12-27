@@ -50,6 +50,7 @@ export async function login(name, password) {
   }
   await signInWithEmailAndPassword(auth, email, password);
 }
+export const signOutHere = () => signOut(auth);
 export const logout = () => signOut(auth).then(() => location.replace("index.html"));
 
 /** Creates an account without signing the admin out. */
@@ -67,6 +68,13 @@ export async function createAccount(password) {
 
 const HOME = { student: "hub.html", teacher: "teacher.html", admin: "admin.html" };
 export const homeOf = (user) => HOME[user.role];
+/** Explains what is wrong with a hand-made account record, or returns null when it is fine. */
+export const recordProblem = (user) =>
+  !user ? "Your account has no record in Firestore. In the users collection, the Document ID must be your User UID."
+    : !homeOf(user) ? `The role in your Firestore record is "${user.role ?? "missing"}". It must be exactly admin, teacher or student, without spaces.`
+    : user.active === false ? "This account is closed. Ask your teacher."
+    : user.active !== true ? "In your Firestore record, active must be a boolean with the value true."
+    : null;
 
 /** Resolves with the signed-in user, or sends the visitor where they belong. */
 export function requireRole(...roles) {
@@ -76,7 +84,7 @@ export function requireRole(...roles) {
       if (!u) return location.replace("index.html");
       const snap = await fs.getDoc(ref("users", u.uid));
       const user = snap.exists() ? { uid: u.uid, ...snap.data() } : null;
-      if (!user || !user.active) return logout();
+      if (recordProblem(user)) return logout();
       if (!roles.includes(user.role)) return location.replace(homeOf(user));
       resolve(user);
     });
