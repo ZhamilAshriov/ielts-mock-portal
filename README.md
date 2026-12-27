@@ -25,9 +25,14 @@ A website for IELTS mock tests. No building or installing: the files run as they
 
 1. In Authentication, under Users, add a user with your email and a strong password. Copy its **User UID**.
 2. In Firestore, under Data, start a collection called `users`. Use the UID as the Document ID and add three fields:
-   - `role` (string): `admin`
-   - `name` (string): `Zhamil`
-   - `active` (boolean): `true`
+
+   | Field | Type | Value |
+   | --- | --- | --- |
+   | role | string | admin |
+   | name | string | Zhamil |
+   | active | boolean (not string) | true |
+
+   Type them without quotes or other marks. The collection name must be users, all small letters.
 
 **5. Put the site online.** Upload the files to GitHub and turn on Pages for the repository, or use Firebase Hosting.
 
