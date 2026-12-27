@@ -9,11 +9,8 @@ const user = await requireRole("teacher", "admin");
 const app = $("#app");
 await syncClock(user.uid);
 const links = [["Control", "teacher.html"], user.role === "admin" && ["Admin", "admin.html"]].filter(Boolean);
-const [examDocs, variantDocs] = await Promise.all([getDocs(col("exams")), getDocs(col("variants"))]);
-const variants = Object.fromEntries(variantDocs.docs.map((d) => [d.id, d.data()]));
-const exams = examDocs.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.date - a.date);
-
-const picker = h("select", { "aria-label": "Exam", onchange: () => openExam(picker.value) }, exams.map((e) => h("option", { value: e.id }, `${e.title}, ${dateText(e.date)}`)));
+let variants = {}, exams = [];
+const picker = h("select", { "aria-label": "Exam", onchange: () => openExam(picker.value) });
 const view = h("div");
 fill(app, topbar(user, links), h("main.page.wide", h("div.toolbar", h("h1", "Exam control"), picker), view));
 
@@ -25,7 +22,7 @@ async function openExam(id) {
   exam = exams.find((e) => e.id === id); rooms = {}; entries = [];
   const bad = (e) => toast(why(e), true);
   stops = [
-    onSnapshot(ref("exams", id), (s) => { exam = { id, ...s.data() }; draw(); }, bad),
+    onSnapshot(ref("exams", id), (s) => { if (s.exists()) { exam = { id, ...s.data() }; draw(); } }, bad),
     onSnapshot(col(`exams/${id}/rooms`), (s) => { rooms = Object.fromEntries(s.docs.map((d) => [d.id, d.data({ serverTimestamps: "estimate" })])); draw(); }, bad),
     onSnapshot(query(col("entries"), where("examId", "==", id)), (s) => { entries = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).sort((a, b) => a.name.localeCompare(b.name)); draw(); }, bad)
   ];
@@ -40,7 +37,7 @@ const setStatus = (status) => act(async () => {
   await updateDoc(ref("exams", exam.id), { status });
 });
 function draw() {
-  if (tab === "mark") return;
+  if (tab === "mark" || !exam) return;
   const t = (id, text) => h("button.tab", { "aria-pressed": String(tab === id), onclick: () => { tab = id; id === "rooms" ? draw() : drawMarking(); } }, text);
   fill(view,
     h("div.toolbar", t("rooms", "Cabinets"), t("mark", "Marking"), h("span.grow"),
@@ -196,5 +193,18 @@ async function markOne(e, old) {
   totals();
 }
 
-if (!exams.length) fill(view, h("p.note", "There are no exams yet. The admin creates them on the Admin page."));
-else { const first = exams.find((e) => e.status === "open") || exams[0]; picker.value = first.id; openExam(first.id); }
+// Both lists follow the database, so an exam created on the Admin page appears here without a refresh.
+const failed = (e) => toast(why(e), true);
+onSnapshot(col("variants"), (s) => { variants = Object.fromEntries(s.docs.map((d) => [d.id, d.data()])); if (exam) draw(); }, failed);
+onSnapshot(col("exams"), (s) => {
+  exams = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.date - a.date);
+  fill(picker, exams.map((e) => h("option", { value: e.id }, `${e.title}, ${dateText(e.date)}`)));
+  picker.hidden = !exams.length;
+  if (exam && exams.some((e) => e.id === exam.id)) { picker.value = exam.id; return; }
+  stops.forEach((f) => f());
+  stops = []; exam = undefined; tab = "rooms";
+  if (!exams.length) return fill(view, h("p.note", "There are no exams yet. The admin creates them on the Admin page."));
+  const first = exams.find((e) => e.status === "open") || exams[0];
+  picker.value = first.id;
+  openExam(first.id);
+}, failed);
