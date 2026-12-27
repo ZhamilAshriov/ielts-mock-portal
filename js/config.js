@@ -1,9 +1,9 @@
-// Paste the settings of your own Firebase project here (see README.md, step 2).
+// The centre's Firebase project. These values are not secret: firestore.rules protects the data.
 export const firebaseConfig = {
-  apiKey: "PASTE-HERE",
-  authDomain: "PASTE-HERE",
-  projectId: "PASTE-HERE",
-  appId: "PASTE-HERE"
+  apiKey: "AIzaSyDP6aSs_ykcJZJJxvgMXTHfvXgs02Wy220",
+  authDomain: "new-mock-portal.firebaseapp.com",
+  projectId: "new-mock-portal",
+  appId: "1:635565221974:web:e031b3b8ee7cf29b1e33f7"
 };
 
 export const centreName = "High Score Educational Center";
