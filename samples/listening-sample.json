@@ -1,7 +1,0 @@
-{
-  "section": "listening", "title": "Listening sample (sound test)", "durationMin": 3, "audio": "media/test-sound.mp3",
-  "parts": [ { "title": "Part 1", "groups": [
-    { "type": "gap", "instruction": "This sample plays a test tone instead of a real recording.", "text": "What do you hear? A [[1]]" },
-    { "type": "single", "questions": [{ "n": 2, "text": "How does it sound?", "options": ["It gets louder and quieter.", "It is speech."] }] } ] } ],
-  "key": { "1": ["tone", "sound"], "2": "A" }
-}
