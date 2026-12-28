@@ -25,7 +25,11 @@ async function openExam(id) {
   const bad = (e) => toast(why(e), true);
   stops = [
     onSnapshot(ref("exams", id), (s) => { if (s.exists()) { exam = { id, ...s.data() }; draw(); } }, bad),
-    onSnapshot(col(`exams/${id}/rooms`), (s) => { rooms = Object.fromEntries(s.docs.map((d) => [d.id, d.data({ serverTimestamps: "estimate" })])); draw(); }, bad),
+    onSnapshot(col(`exams/${id}/rooms`), (s) => { rooms = Object.fromEntries(s.docs.map((d) => [d.id, d.data({ serverTimestamps: "estimate" })]));
+      if (mySelect.options.length !== Object.keys(rooms).length + 1 + !mine) drawMine();
+      // A section can be ended from another computer: the recording here stops too.
+      for (const [r, a] of Object.entries(speakers)) if (!a.paused && (rooms[r]?.section !== "listening" || rooms[r].state !== "running")) a.pause();
+      draw(); }, bad),
     onSnapshot(query(col("entries"), where("examId", "==", id)), (s) => {
       for (const c of s.docChanges()) {
         const e = c.doc.data(), before = entries.find((x) => x.id === c.doc.id);
@@ -47,8 +51,15 @@ const setStatus = (status) => act(async () => {
   if (status === "finished" && !confirm("Close this exam for every cabinet? Students will not be able to continue.")) return;
   await updateDoc(ref("exams", exam.id), { status });
 });
+// The cards are redrawn whenever a student's device reports. Not between press and release, or the click would be lost.
+let pressed = false, waiting = false;
+document.addEventListener("pointerdown", () => { pressed = true; });
+for (const x of ["pointerup", "pointercancel"]) document.addEventListener(x, () => setTimeout(() => { pressed = false; if (waiting) draw(); }, 50));
 function draw() {
-  if (tab === "mark" || !exam) return;
+  myBar.hidden = tab === "mark" || !exam;
+  if (myBar.hidden) return;
+  waiting = pressed;
+  if (waiting) return;
   const t = (id, text) => h("button.tab", { "aria-pressed": String(tab === id), onclick: () => { tab = id; id === "rooms" ? draw() : drawMarking(); } }, text);
   fill(view,
     h("div.toolbar", t("rooms", "Cabinets"), t("mark", "Marking"), h("span.grow"),
@@ -59,6 +70,20 @@ function draw() {
 }
 
 /* ---------- cabinets ---------- */
+// Each computer remembers its cabinet ("all" for every cabinet). The others stay locked, against pressing the wrong button.
+let mine = localStorage.getItem("myCabinet") || "";
+const unlocked = new Set();
+const locked = (id) => mine !== "all" && mine !== id && !unlocked.has(id);
+const myBar = h("div.toolbar.mine", { hidden: true });
+view.before(myBar);
+const myNote = h("span.note"), mySelect = h("select", { id: "mine", onchange: () => { mine = mySelect.value; localStorage.setItem("myCabinet", mine); unlocked.clear(); drawMine(); draw(); } });
+// Kept outside the cards, which are redrawn all the time: an open list would close.
+function drawMine() {
+  if (!myBar.firstChild) myBar.append(h("label", { for: "mine" }, "My cabinet"), mySelect, myNote);
+  fill(mySelect, !mine && h("option", { value: "" }, "Choose"), Object.entries(rooms).map(([id, r]) => h("option", { value: id }, r.name)), h("option", { value: "all" }, "All cabinets"));
+  mySelect.value = mine;
+  myNote.textContent = mine === "all" ? "You can control every cabinet from this computer." : mine ? "The other cabinets are locked. This computer remembers your choice." : "Choose your cabinet to unlock its buttons.";
+}
 const speakers = {}; // room id -> the recording playing on this computer
 async function playHere(id) {
   const r = rooms[id];
@@ -101,16 +126,17 @@ const settled = (id) => {
 function roomCard(id, r) {
   const people = entries.filter((e) => e.room === id);
   const left = SECTIONS.filter((s) => !(r.done || []).includes(s));
-  const busy = !over(id);
+  const busy = !over(id), lock = locked(id);
   const playing = speakers[id] && !speakers[id].paused;
-  return h("section.panel.room",
+  return h(lock ? "section.panel.room.locked" : "section.panel.room",
     h("div.toolbar", h("h2", r.name), h("span.note", r.audio === "speakers" ? "Speakers" : "Headphones"), h("span.grow"),
-      r.section ? h("span.now", TITLE[r.section], " ", h("b", { "data-timer": id })) : h("span.note", "Not started")),
+      r.section ? h("span.now", TITLE[r.section], " ", h("b", { "data-timer": id })) : h("span.note", "Not started"),
+      lock ? h("button.small", { onclick: () => { unlocked.add(id); draw(); } }, "Unlock") : unlocked.has(id) && h("button.small", { onclick: () => { unlocked.delete(id); draw(); } }, "Lock")),
     h("div.toolbar",
-      left.map((s) => h("button", { class: "main", "data-begin": id, disabled: exam.status !== "open" || !settled(id), onclick: begin(id, s) }, `Begin ${s}`)),
+      left.map((s) => h("button", { class: "main", "data-begin": id, disabled: lock || exam.status !== "open" || !settled(id), onclick: begin(id, s) }, `Begin ${s}`)),
       !left.length && !busy && h("span.note", "All sections are finished"),
-      busy && [h("button", { onclick: act(() => updateDoc(roomRef(id), { durationMin: increment(5) })) }, "+5 min for all"), h("button", { onclick: end(id) }, "End section")],
-      busy && r.section === "listening" && r.audio === "speakers" && (playing ? h("span.note", "Recording is playing on this computer") : h("button", { onclick: act(() => playHere(id)) }, "Play recording here"))),
+      busy && [h("button", { disabled: lock, onclick: act(() => updateDoc(roomRef(id), { durationMin: increment(5) })) }, "+5 min for all"), h("button", { disabled: lock, onclick: end(id) }, "End section")],
+      busy && r.section === "listening" && r.audio === "speakers" && (playing ? h("span.note", "Recording is playing on this computer") : h("button", { disabled: lock, onclick: act(() => playHere(id)) }, "Play recording here"))),
     people.length ? h("div.scroll", h("table", h("tr", ["Student", "Status", "Answered", "Warnings", ""].map((x) => h("th", x))), people.map((e) => personRow(e, r))))
       : h("p.note", "No students have entered yet."));
 }
@@ -123,15 +149,15 @@ function personRow(e, r) {
     h("td", String(e.answered || 0)),
     h("td", e.warnings ? h("span.bad", `${e.warnings}: ${e.lastWarning}`) : "None"),
     h("td.actions",
-      r.section && h("button.small", { onclick: change({ [`extraMin.${r.section}`]: increment(5) }) }, "+5 min", e.extraMin[r.section] ? ` (${e.extraMin[r.section]})` : ""),
-      h("button.small", { onclick: act(async () => { if (e.banned || confirm(`Remove ${e.name} from the exam?`)) await updateDoc(ref("entries", e.id), { banned: !e.banned }); }) }, e.banned ? "Let back in" : "Ban")));
+      r.section && h("button.small", { disabled: locked(e.room), onclick: change({ [`extraMin.${r.section}`]: increment(5) }) }, "+5 min", e.extraMin[r.section] ? ` (${e.extraMin[r.section]})` : ""),
+      h("button.small", { disabled: locked(e.room), onclick: act(async () => { if (e.banned || confirm(`Remove ${e.name} from the exam?`)) await updateDoc(ref("entries", e.id), { banned: !e.banned }); }) }, e.banned ? "Let back in" : "Ban")));
 }
 function tickTimers() {
   document.querySelectorAll("[data-timer]").forEach((t) => {
     const r = rooms[t.dataset.timer];
     t.textContent = r.state === "ended" ? "ended" : now() > deadline(r) ? "time is up" : clockText(deadline(r) - now());
   });
-  document.querySelectorAll("[data-begin]").forEach((b) => (b.disabled = exam.status !== "open" || !settled(b.dataset.begin)));
+  document.querySelectorAll("[data-begin]").forEach((b) => (b.disabled = locked(b.dataset.begin) || exam.status !== "open" || !settled(b.dataset.begin)));
 }
 
 /* ---------- marking ---------- */
@@ -154,6 +180,7 @@ async function autoMark(e) {
 const loadMarks = async () => Object.fromEntries((await getDocs(query(col("marks"), where("examId", "==", exam.id)))).docs.map((d) => [d.id, d.data()]));
 
 async function drawMarking() {
+  myBar.hidden = true;
   const back = h("button", { onclick: () => { tab = "rooms"; draw(); } }, "Back to cabinets");
   fill(view, back, h("p.note", "Marking Listening and Reading…"));
   try {
