@@ -41,3 +41,4 @@ input.gap { width: 10rem; padding: .15rem .5rem; margin: 0 .2rem; } .gapbox { wh
 @media print { .noprint, .topbar, nav, summary, #toast { display: none !important; } body { background: #fff; } .panel { border: 0; padding: 0; } .slips ~ * { display: none; } main > h1, main > .toolbar { display: none; } }
 .alarm { position: fixed; inset: 0; z-index: 45; background: #b3130a; color: #fff; display: grid; place-items: center; text-align: center; padding: 2rem; } .alarm h1 { font-size: 2.6rem; } .alarm p { font-size: 1.25rem; } .alarm button { font-size: 1.15rem; font-weight: bold; margin-top: 1rem; padding: .8rem 1.6rem; border-color: #fff; } .alarm :focus-visible { outline-color: #fff; }
 .warned td { background: #fdf0ee; }
+.bandbox:invalid { border-color: var(--red, #c00); background: #fdecea; }

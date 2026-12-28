@@ -9,20 +9,35 @@ export const FIELD = {
 const REFUSED = ["insertReplacementText", "insertFromPaste", "insertFromDrop", "insertFromYank"];
 const BIG_JUMP = 25; // more characters than this in one step is not typing
 
+/** How many new characters one step brought in, also when they replaced selected text. */
+function added(before, after) {
+  const most = Math.min(before.length, after.length);
+  let a = 0, z = 0;
+  while (a < most && before[a] === after[a]) a++;
+  while (z < most - a && before[before.length - 1 - z] === after[after.length - 1 - z]) z++;
+  return after.length - a - z;
+}
+
 /** Makes a text field accept typing only. `onType(value)` runs after each accepted change. */
 export function protectField(el, onType, warn) {
   let last = el.value;
+  const accepted = new Set([last]); // what the field has held, so that undo can bring back only the student's own text
   el.addEventListener("beforeinput", (e) => {
     if (REFUSED.includes(e.inputType)) { e.preventDefault(); warn("Paste or automatic correction blocked"); }
   });
   for (const t of ["paste", "drop", "copy", "cut"]) el.addEventListener(t, (e) => e.preventDefault());
   el.addEventListener("input", (e) => {
-    if (!e.isTrusted || el.value.length - last.length > BIG_JUMP) {
+    // Undo may bring back a whole essay that was deleted by mistake, but nothing the field has not held before.
+    const undo = /^history(Undo|Redo)$/.test(e.inputType);
+    if (undo && !accepted.has(el.value)) { el.value = last; return; }
+    if (!e.isTrusted || (!undo && added(last, el.value) > BIG_JUMP)) {
       el.value = last;
       warn("An extension tried to insert text");
       return;
     }
     last = el.value;
+    accepted.add(last);
+    if (accepted.size > 10000) accepted.delete(accepted.values().next().value);
     onType(last);
   });
 }
@@ -52,7 +67,7 @@ export function ownChange(fn) {
 export function watchLeaving(warn) {
   const block = (e) => e.preventDefault();
   const keys = (e) => {
-    const k = e.key.toLowerCase();
+    const k = (e.key || "").toLowerCase();
     if ((e.ctrlKey || e.metaKey) && ["c", "x", "v", "p", "s", "f", "u"].includes(k)) e.preventDefault();
     if (k === "f12" || k === "f3") e.preventDefault();
   };
