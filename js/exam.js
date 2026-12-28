@@ -5,6 +5,7 @@ import {
 import { FIELD, isYandex, protectField, watchText, ownChange, watchLeaving, goFullscreen, needsFullscreen } from "./guard.js";
 import { drawGroup, numbersIn, rich } from "./questions.js";
 import { words } from "./marking.js";
+import { unlockSiren, startSiren, stopSiren } from "./siren.js";
 
 const app = $("#app");
 const user = await requireRole("student");
@@ -109,6 +110,8 @@ let alarm = null;
 function left(text) {
   if (!live) return;
   warn(text);
+  // Short during Listening, so one student does not spoil the recording for the whole cabinet.
+  if (!alarm) startSiren(live.section === "listening" ? 2 : 20);
   raiseAlarm("You left the exam", `${text}. This has been reported to your teacher.`);
 }
 function raiseAlarm(title, text) {
@@ -120,7 +123,7 @@ function raiseAlarm(title, text) {
   document.body.append(alarm);
   alarm.querySelector("button").focus();
 }
-function clearAlarm() { alarm?.remove(); alarm = null; app.inert = false; }
+function clearAlarm() { stopSiren(); alarm?.remove(); alarm = null; app.inert = false; }
 
 function update() {
   if (entry.banned) { close(); clearInterval(beat); return fill(app, card("You have been removed from this exam", h("p", "Please speak to your teacher."))); }
@@ -165,7 +168,7 @@ function beep(seconds, volume) {
   return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
 }
 /** Must run inside a click: after it, browsers let the listening start by itself. */
-function unlockSound() { player.src = beep(0.1, 0); player.play().catch(() => {}); }
+function unlockSound() { unlockSiren(); player.src = beep(0.1, 0); player.play().catch(() => {}); }
 function testSound() { player.src = beep(1, 60); player.play().catch(() => toast("The sound did not play. Tell your teacher.", true)); }
 let soundFor = null;
 function playListening(url, box) {
