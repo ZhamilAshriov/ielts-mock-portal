@@ -63,3 +63,7 @@ One `.json` file per variant. See `samples` for complete examples.
 - A website cannot switch off a browser extension. It blocks pasting and automatic correction, covers the exam when the text is changed, refuses Yandex Browser and warns the teacher. Teachers should still watch the screens.
 - Firebase limits how many accounts can be created per hour from one place. Add large groups before exam day.
 - Exams older than 12 months are listed on the Admin page with one button to delete them. They are not deleted by themselves yet.
+
+## Practice exams
+
+Variants whose title starts with "Practice" are kept apart from real ones. In **Admin → Exams**, tick **Practice exam** to use only them. The portal refuses an exam that mixes practice and real variants.
