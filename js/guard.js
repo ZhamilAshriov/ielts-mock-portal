@@ -66,6 +66,7 @@ export function watchLeaving(warn) {
   all.forEach(([t, n, f]) => t.addEventListener(n, f));
   return () => all.forEach(([t, n, f]) => t.removeEventListener(n, f));
 }
+export const needsFullscreen = () => !!document.fullscreenEnabled && !document.fullscreenElement;
 export async function goFullscreen() {
   try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.(); } catch { /* not supported here */ }
 }

@@ -24,7 +24,12 @@ async function openExam(id) {
   stops = [
     onSnapshot(ref("exams", id), (s) => { if (s.exists()) { exam = { id, ...s.data() }; draw(); } }, bad),
     onSnapshot(col(`exams/${id}/rooms`), (s) => { rooms = Object.fromEntries(s.docs.map((d) => [d.id, d.data({ serverTimestamps: "estimate" })])); draw(); }, bad),
-    onSnapshot(query(col("entries"), where("examId", "==", id)), (s) => { entries = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).sort((a, b) => a.name.localeCompare(b.name)); draw(); }, bad)
+    onSnapshot(query(col("entries"), where("examId", "==", id)), (s) => {
+      for (const c of s.docChanges()) {
+        const e = c.doc.data(), before = entries.find((x) => x.id === c.doc.id);
+        if (c.type === "modified" && before && e.warnings > before.warnings) toast(`${e.name}, ${rooms[e.room]?.name || ""}: ${e.lastWarning}`, true);
+      }
+      entries = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).sort((a, b) => a.name.localeCompare(b.name)); draw(); }, bad)
   ];
   code = (await getDoc(ref("exams", id, "private", "code"))).data()?.code || "";
   draw();
@@ -106,7 +111,7 @@ function roomCard(id, r) {
 function personRow(e, r) {
   const online = now() - (e.lastSeen?.toMillis() ?? 0) < 100000;
   const change = (data) => act(() => updateDoc(ref("entries", e.id), data));
-  return h("tr", { class: e.banned ? "banned" : "" },
+  return h("tr", { class: e.banned ? "banned" : e.warnings ? "warned" : "" },
     h("td", h("b", e.name), h("div.note", ["reading", "writing"].map((s) => variants[e.variants[s]]?.title).filter(Boolean).join(", "))),
     h("td", e.banned ? "Removed" : online ? h("span.good", "Online") : h("span.bad", "Offline"), e.ready && r.audio === "headphones" && h("div.note", "Sound works")),
     h("td", String(e.answered || 0)),
