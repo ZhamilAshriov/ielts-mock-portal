@@ -44,7 +44,7 @@ A website for IELTS mock tests. No building or installing: the files run as they
 
 1. On the Control page, press **Open for students** and tell them the exam password shown there.
 2. Students log in, press **Enter**, type the password, and choose the cabinet and variants. In headphone cabinets they check the sound.
-3. Press **Begin** for the section the cabinet starts with. The whole cabinet starts together. In speaker cabinets the recording plays on the computer where Begin was pressed.
+3. Each teacher chooses **My cabinet** at the top of the Control page. The other cabinets stay locked until **Unlock** is pressed. Press **Begin** for the section the cabinet starts with. The whole cabinet starts together. In speaker cabinets the recording plays on the computer where Begin was pressed.
 4. When time is up, begin the next section. The buttons wait about 10 seconds so all answers arrive.
 5. After all sections press **Finish exam**, then mark and publish the results.
 
