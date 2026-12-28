@@ -4,9 +4,7 @@ import {
 } from "./db.js";
 import { bandOf, check, CRITERIA, writingBand, overall, words } from "./marking.js";
 import { rich } from "./questions.js";
-import { unlockSiren, startSiren } from "./siren.js";
 
-document.addEventListener("click", unlockSiren);
 const user = await requireRole("teacher", "admin");
 const app = $("#app");
 await syncClock(user.uid);
@@ -29,11 +27,7 @@ async function openExam(id) {
     onSnapshot(query(col("entries"), where("examId", "==", id)), (s) => {
       for (const c of s.docChanges()) {
         const e = c.doc.data(), before = entries.find((x) => x.id === c.doc.id);
-        if (c.type === "modified" && before && e.warnings > before.warnings) {
-          toast(`${e.name}, ${rooms[e.room]?.name || ""}: ${e.lastWarning}`, true);
-          // Never over a recording that this computer is playing to a cabinet.
-          if (!Object.values(speakers).some((a) => !a.paused)) startSiren(1, 0.5);
-        }
+        if (c.type === "modified" && before && e.warnings > before.warnings) toast(`${e.name}, ${rooms[e.room]?.name || ""}: ${e.lastWarning}`, true);
       }
       entries = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).sort((a, b) => a.name.localeCompare(b.name)); draw(); }, bad)
   ];
