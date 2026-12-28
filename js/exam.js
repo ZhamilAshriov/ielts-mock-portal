@@ -2,7 +2,7 @@ import {
   $, h, fill, act, toast, why, ref, col, db, now, syncClock, deadline, clockText, requireRole, SECTIONS, TITLE,
   getDoc, getDocs, setDoc, updateDoc, onSnapshot, query, where, serverTimestamp, writeBatch
 } from "./db.js";
-import { FIELD, isYandex, protectField, watchText, ownChange, watchLeaving, goFullscreen } from "./guard.js";
+import { FIELD, isYandex, protectField, watchText, ownChange, watchLeaving, goFullscreen, needsFullscreen } from "./guard.js";
 import { drawGroup, numbersIn, rich } from "./questions.js";
 import { words } from "./marking.js";
 
@@ -103,6 +103,25 @@ function warn(text) {
   updateDoc(ref("entries", entryId), { warnings: (entry.warnings || 0) + 1, lastWarning: text }).catch(() => {});
 }
 
+/* ---------- the red screen ---------- */
+let alarm = null;
+/** Leaving counts only while a section is running. The clock does not stop. */
+function left(text) {
+  if (!live) return;
+  warn(text);
+  raiseAlarm("You left the exam", `${text}. This has been reported to your teacher.`);
+}
+function raiseAlarm(title, text) {
+  if (alarm) return;
+  app.inert = true; // nothing can be typed or clicked behind the red screen
+  alarm = h("div.alarm", { role: "alertdialog", "aria-label": title }, h("div",
+    h("h1", title), h("p", text), h("p", "Your time is still running."),
+    h("button", { onclick: async () => { await goFullscreen(); clearAlarm(); } }, "Return to the exam")));
+  document.body.append(alarm);
+  alarm.querySelector("button").focus();
+}
+function clearAlarm() { alarm?.remove(); alarm = null; app.inert = false; }
+
 function update() {
   if (entry.banned) { close(); clearInterval(beat); return fill(app, card("You have been removed from this exam", h("p", "Please speak to your teacher."))); }
   if (exam.status === "finished") { close(); stopGuard?.(); return fill(app, card("The exam is over", h("p", "Your answers are saved. Your teacher will publish the results."), h("a.button.main", { href: "hub.html" }, "Go to my page"))); }
@@ -121,7 +140,7 @@ function armScreen() {
 function waiting() {
   const done = room.done || [];
   const all = SECTIONS.every((s) => done.includes(s));
-  stopGuard ??= watchLeaving(warn);
+  stopGuard ??= watchLeaving(left);
   const phones = room.audio === "headphones" && !done.includes("listening");
   fill(app, card(all ? "You have finished all sections" : "Please wait for your teacher",
     h("p", h("b", entry.name), `, ${room.name}`),
@@ -185,7 +204,7 @@ const answeredCount = () => Object.values(live.answers).filter((v) => v?.length)
 
 async function open(section) {
   const mine = (live = { section, answers: {}, marks: [], notes: "", part: 0, savedAt: 0, dirty: false, loading: true });
-  stopGuard ??= watchLeaving(warn);
+  stopGuard ??= watchLeaving(left);
   fill(app, card(`${TITLE[section]} is opening…`));
   try {
     const [content, saved] = await Promise.all([
@@ -204,6 +223,7 @@ async function open(section) {
     live.loading = false;
     drawSection();
     save(); heartbeat();
+    if (needsFullscreen()) raiseAlarm("Open the exam in full screen", "The section has started.");
   } catch (e) {
     if (live !== mine) return;
     console.error(e);
@@ -239,6 +259,7 @@ function close() {
   if (!live) return;
   save();
   live = null;
+  clearAlarm();
   soundFor = null;
   player.pause();
   player.removeAttribute("src");
