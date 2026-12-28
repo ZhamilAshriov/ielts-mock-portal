@@ -5,6 +5,7 @@ import {
 import { FIELD, isYandex, protectField, watchText, ownChange, watchLeaving, goFullscreen, needsFullscreen } from "./guard.js";
 import { drawGroup, numbersIn, rich } from "./questions.js";
 import { words } from "./marking.js";
+import { unlockBeep, softBeep } from "./beep.js";
 
 const app = $("#app");
 const user = await requireRole("student");
@@ -109,6 +110,7 @@ let alarm = null;
 function left(text) {
   if (!live) return;
   warn(text);
+  if (!alarm) softBeep();
   raiseAlarm("You left the exam", `${text}. This has been reported to your teacher.`);
 }
 function raiseAlarm(title, text) {
@@ -165,7 +167,7 @@ function beep(seconds, volume) {
   return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
 }
 /** Must run inside a click: after it, browsers let the listening start by itself. */
-function unlockSound() { player.src = beep(0.1, 0); player.play().catch(() => {}); }
+function unlockSound() { unlockBeep(); player.src = beep(0.1, 0); player.play().catch(() => {}); }
 function testSound() { player.src = beep(1, 60); player.play().catch(() => toast("The sound did not play. Tell your teacher.", true)); }
 let soundFor = null;
 function playListening(url, box) {
