@@ -170,25 +170,42 @@ function beep(seconds, volume) {
 function unlockSound() { unlockBeep(); player.src = beep(0.1, 0); player.play().catch(() => {}); }
 function testSound() { player.src = beep(1, 60); player.play().catch(() => toast("The sound did not play. Tell your teacher.", true)); }
 let soundFor = null;
+// Keyboard media keys and the browser's own media button must not pause, rewind or replay the recording.
+for (const key of ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) {
+  try { navigator.mediaSession?.setActionHandler(key, () => {}); } catch { /* this browser does not have that key */ }
+}
+/** Unloads the recording completely. Pausing alone would leave it ready to be played again. */
+function dropSound() {
+  soundFor = null;
+  player.onloadedmetadata = player.onended = player.onerror = player.onpause = null;
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+}
 function playListening(url, box) {
   const startedAt = room.startedAt.toMillis();
   soundFor = url;
   const say = (...kids) => fill(box, kids);
+  const finish = () => { dropSound(); say(h("span", "The recording has finished. Check your answers.")); };
   const go = async () => {
+    if (soundFor !== url) return;
     const at = (now() - startedAt) / 1000;
-    if (player.duration && at >= player.duration) return say(h("span", "The recording has finished. Check your answers."));
+    if (player.duration && at >= player.duration) return finish();
     if (Math.abs(player.currentTime - at) > 1.5) player.currentTime = Math.max(0, at);
     try {
       await player.play();
+      if (soundFor !== url) return;
       say(h("span", "Recording is playing"), h("label.volume", "Volume",
         h("input", { type: "range", min: "0.1", max: "1", step: "0.1", value: String(player.volume), oninput: (e) => (player.volume = +e.target.value) })));
     } catch {
+      if (soundFor !== url) return;
       warn("The sound did not start by itself");
       say(h("button.main", { onclick: go }, "Start the sound"));
     }
   };
   player.onloadedmetadata = go;
-  player.onended = () => say(h("span", "The recording has finished. Check your answers."));
+  player.onended = finish;
+  player.onpause = () => { if (!player.ended) setTimeout(go, 300); }; // carries on from the cabinet's current moment
   player.onerror = () => {
     if (soundFor !== url) return;
     warn("The sound file did not load");
@@ -262,9 +279,7 @@ function close() {
   save();
   live = null;
   clearAlarm();
-  soundFor = null;
-  player.pause();
-  player.removeAttribute("src");
+  dropSound();
 }
 
 function tick() {
