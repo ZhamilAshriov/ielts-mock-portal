@@ -110,22 +110,33 @@ async function exams() {
   const old = list.filter((e) => e.date < Date.now() - YEAR);
   const names = { upcoming: "Planned", open: "Open", finished: "Finished" };
   const missing = SECTIONS.filter((s) => !of(s).length);
+  // Variants whose title starts with "Practice" are kept apart, so a practice exam never shows the real test.
+  const isPractice = (v) => /^practice/i.test(v.title);
+  const canPractise = SECTIONS.every((s) => of(s).some(isPractice));
+  const preselect = (practice) => {
+    for (const box of form.querySelectorAll("[name=reading], [name=writing]")) box.checked = isPractice(vars.find((v) => v.id === box.value)) === practice;
+    for (const list of form.querySelectorAll("[name^=listen]")) list.value = (of("listening").find((v) => isPractice(v) === practice) || of("listening")[0]).id;
+  };
   const form = h("form", { onsubmit: act(async (ev) => {
     ev.preventDefault();
     const f = new FormData(form), id = doc(col("exams")).id, b = writeBatch(db);
     const chosen = { reading: f.getAll("reading"), writing: f.getAll("writing") };
     if (!chosen.reading.length || !chosen.writing.length) throw new Error("Choose at least one Reading and one Writing variant.");
+    const used = [...chosen.reading, ...chosen.writing, ...cabinets.map((c) => f.get(`listen${c.id}`))].map((v) => isPractice(vars.find((x) => x.id === v)));
+    if (used.includes(true) && used.includes(false)) throw new Error("This exam mixes practice variants with real ones. Choose only one kind, and check Listening in every cabinet.");
     b.set(ref("exams", id), { title: f.get("title").trim(), date: new Date(f.get("date")).getTime(), status: "upcoming", variants: chosen });
     b.set(ref("exams", id, "private", "code"), { code: randomText(6, "23456789") });
     for (const c of cabinets) b.set(ref("exams", id, "rooms", c.id), { name: c.name, audio: f.get(`audio${c.id}`), listeningVariant: f.get(`listen${c.id}`), section: null, state: "waiting", startedAt: null, durationMin: 0, done: [] });
     await b.commit(); toast("Exam created. Students can see it on their page."); await exams();
   }) },
     h("label", "Title", h("input", { name: "title", required: true, placeholder: "January mock test" })), h("label", "Date and time", h("input", { name: "date", type: "datetime-local", required: true })),
+    canPractise && h("label.choice", h("input", { type: "checkbox", name: "practice", onchange: (e) => preselect(e.target.checked) }), h("span", h("b", "Practice exam"), " (uses only the practice variants, not the real test)")),
     ["reading", "writing"].map((s) => h("fieldset", h("legend", `${TITLE[s]} variants students may choose`), of(s).map((v) => h("label.choice", h("input", { type: "checkbox", name: s, value: v.id, checked: true }), h("span", v.title))))),
     h("fieldset", h("legend", "Cabinets"), cabinets.map((c) => h("div.cabinet", h("b", c.name),
       h("select", { name: `audio${c.id}`, "aria-label": `${c.name} sound` }, ["headphones", "speakers"].map((a) => h("option", { value: a, selected: a === c.audio }, a === "headphones" ? "Headphones" : "Speakers"))),
       h("select", { name: `listen${c.id}`, "aria-label": `${c.name} listening variant` }, of("listening").map((v) => h("option", { value: v.id }, v.title)))))),
     h("button.main", "Create exam"));
+  if (!missing.length) preselect(false);
   fill(view,
     old.length && h("section.panel", h("p", `${old.length} exam(s) are older than 12 months.`), h("button", { onclick: act(async () => { if (!confirm(`Delete ${old.length} old exam(s) with all answers and results? This cannot be undone.`)) return; for (const e of old) await removeExam(e.id); await exams(); }) }, "Delete them")),
     h("section.panel", h("h2", "New exam"), missing.length ? h("p.warning", `First add a variant for: ${missing.map((s) => TITLE[s]).join(", ")}.`) : form),
