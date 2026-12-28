@@ -135,24 +135,53 @@ function tickTimers() {
 }
 
 /* ---------- marking ---------- */
+const keys = {}; // variant id -> its answer key, loaded once
+const keyOf = (id) => (keys[id] ??= getDoc(ref("variants", id, "private", "key")).then((k) => (k.exists() ? JSON.parse(k.data().json) : {})));
+/** True when the student's cabinet has completely finished a section. */
+const sectionOver = (e, s) => { const r = rooms[e.room]; return !!r && (r.done || []).includes(s) && (r.section !== s || over(e.room)); };
+const blank = () => ({ fixes: { listening: {}, reading: {} }, tasks: { 1: {}, 2: {} }, comment: "", correct: {}, listening: null, reading: null, writing: null, speaking: null, overall: null, released: false });
+const about = (e) => ({ uid: e.uid, studentId: e.studentId, name: e.name, examId: exam.id, examTitle: exam.title, examDate: exam.date, markedBy: user.name, markedAt: serverTimestamp() });
+/** Listening and Reading marked from the answer keys. Nothing is saved or shown to the student here. */
+async function autoMark(e) {
+  const m = blank();
+  await Promise.all(["listening", "reading"].filter((s) => sectionOver(e, s)).map(async (s) => {
+    const [a, key] = await Promise.all([getDoc(ref("entries", e.id, "answers", s)), keyOf(e.variants[s])]);
+    m.correct[s] = check(key, a.data()?.answers || {}).filter((x) => x.ok).length;
+    m[s] = bandOf(s, m.correct[s]);
+  }));
+  return m;
+}
+const loadMarks = async () => Object.fromEntries((await getDocs(query(col("marks"), where("examId", "==", exam.id)))).docs.map((d) => [d.id, d.data()]));
+
 async function drawMarking() {
   const back = h("button", { onclick: () => { tab = "rooms"; draw(); } }, "Back to cabinets");
-  fill(view, back, h("p.note", "Loading…"));
+  fill(view, back, h("p.note", "Marking Listening and Reading…"));
   try {
-    const got = await getDocs(query(col("marks"), where("examId", "==", exam.id)));
-    const marks = Object.fromEntries(got.docs.map((d) => [d.id, d.data()]));
+    const saved = await loadMarks();
+    const marks = Object.fromEntries(await Promise.all(entries.map(async (e) => [e.id, saved[e.id] || await autoMark(e)])));
+    if (tab !== "mark") return;
     const n = (v) => (typeof v === "number" ? v.toFixed(1) : "–");
-    const ready = entries.filter((e) => marks[e.id] && !marks[e.id].released);
-    fill(view, h("div.toolbar", back, h("span.grow"),
-      h("button.main", { disabled: !ready.length, onclick: act(async () => {
-        if (!confirm(`Show results to ${ready.length} student(s)?`)) return;
-        const b = writeBatch(db);
-        ready.forEach((e) => b.update(ref("marks", e.id), { released: true }));
-        await b.commit(); drawMarking();
-      }) }, `Publish ${ready.length} marked result(s)`)),
-    h("div.scroll", h("table", h("tr", ["Student", "Listening", "Reading", "Writing", "Speaking", "Overall", "Published", ""].map((x) => h("th", x))),
-      entries.map((e) => { const m = marks[e.id] || {}; return h("tr", h("td", h("b", e.name)), [...SECTIONS, "speaking", "overall"].map((s) => h("td", n(m[s]))),
-        h("td", m.released ? "Yes" : "No"), h("td", h("button.small", { onclick: act(() => markOne(e, marks[e.id])) }, marks[e.id] ? "Open" : "Mark"))); }))));
+    const auto = (m, s) => h("td", typeof m[s] === "number" ? n(m[s]) : m.correct?.[s] === undefined ? "–" : h("span.bad", "Enter band"),
+      m.correct?.[s] !== undefined && h("div.note", `${m.correct[s]} correct`));
+    const complete = (m) => typeof m.listening === "number" && typeof m.reading === "number";
+    const ready = entries.filter((e) => !e.banned && !marks[e.id].released && complete(marks[e.id]));
+    const publish = act(async () => {
+      // Read again first, so marks that another teacher has just saved are never replaced.
+      const latest = await loadMarks();
+      const list = ready.map((e) => [e, latest[e.id] || marks[e.id]]).filter(([, m]) => !m.released && complete(m));
+      const part = list.filter(([, m]) => typeof m.overall !== "number").length;
+      if (!list.length) return drawMarking();
+      if (!confirm(`Show results to ${list.length} student(s)?` + (part ? ` ${part} of them have no Writing or Speaking band yet. They will see a dash there until you add it.` : ""))) return;
+      const b = writeBatch(db);
+      for (const [e, m] of list) latest[e.id] ? b.update(ref("marks", e.id), { released: true }) : b.set(ref("marks", e.id), { ...m, ...about(e), released: true });
+      await b.commit();
+      toast("Published."); drawMarking();
+    });
+    fill(view, h("div.toolbar", back, h("span.grow"), h("button.main", { disabled: !ready.length, onclick: publish }, `Publish ${ready.length} result(s)`)),
+      h("p.note", "Listening and Reading bands are calculated automatically when the section is over. Students see nothing until you publish."),
+      h("div.scroll", h("table", h("tr", ["Student", "Listening", "Reading", "Writing", "Speaking", "Overall", "Published", ""].map((x) => h("th", x))),
+        entries.map((e) => { const m = marks[e.id]; return h("tr", { class: e.banned ? "banned" : "" }, h("td", h("b", e.name)), auto(m, "listening"), auto(m, "reading"), ["writing", "speaking", "overall"].map((s) => h("td", n(m[s]))),
+          h("td", m.released ? "Yes" : "No"), h("td.actions", h("button.small", { onclick: act(() => markOne(e, saved[e.id])) }, saved[e.id] ? "Open" : "Mark"))); }))));
   } catch (e) { fill(view, back, h("p.bad", why(e))); }
 }
 
@@ -162,7 +191,7 @@ async function markOne(e, old) {
     return { answers: a.data()?.answers || {}, content: c.exists() ? JSON.parse(c.data().json) : { parts: [] }, key: k.exists() ? JSON.parse(k.data().json) : {} };
   };
   const [L, R, W] = await Promise.all(SECTIONS.map(load));
-  const m = structuredClone(old || { fixes: { listening: {}, reading: {} }, tasks: { 1: {}, 2: {} }, comment: "", released: false });
+  const m = { ...blank(), ...structuredClone(old || {}) };
   const num = (value, label, on, max = 9) => h("input.bandbox", { type: "number", min: "0", max: String(max), step: "0.5", "aria-label": label, value: value ?? "", oninput: (ev) => { on(ev.target.value === "" ? null : +ev.target.value); totals(); } });
   const sum = h("div.bands");
   const auto = (s, data) => {
@@ -193,11 +222,11 @@ async function markOne(e, old) {
     fill(sum, [...SECTIONS, "speaking", "overall"].map((s) => h("div.band", h("span", TITLE[s] || s[0].toUpperCase() + s.slice(1)), h("b", typeof m[s] === "number" ? m[s].toFixed(1) : "–"))));
   };
   const save = (released) => act(async () => {
-    await setDoc(ref("marks", e.id), { ...m, released, uid: e.uid, studentId: e.studentId, name: e.name, examId: exam.id, examTitle: exam.title, examDate: exam.date, markedBy: user.name, markedAt: serverTimestamp() });
+    await setDoc(ref("marks", e.id), { ...m, ...about(e), released });
     toast(released ? "Published. The student can see the result." : "Saved. The student cannot see it yet.");
     m.released = released; drawMarking();
   });
-  fill(view, h("div.toolbar.noprint", h("button", { onclick: drawMarking }, "Back to list"), h("span.grow"), h("button", { onclick: () => print() }, "Print or save PDF"), h("button", { onclick: save(false) }, "Save"), h("button.main", { onclick: save(true) }, "Save and publish")),
+  fill(view, h("div.toolbar.noprint", h("button", { onclick: drawMarking }, "Back to list"), h("span.grow"), h("button", { onclick: () => print() }, "Print or save PDF"), h("button", { onclick: save(false) }, m.released ? "Save and hide" : "Save"), h("button.main", { onclick: save(true) }, m.released ? "Save changes" : "Save and publish")),
     h("h1", e.name), h("p", `${exam.title}, ${dateText(exam.date)}`), sum, auto("listening", L), auto("reading", R), tasks,
     h("section.panel", h("h2", "Speaking and comment"), h("label", "Speaking band (taken offline)", num(m.speaking, "Speaking band", (v) => (m.speaking = v))),
       h("label", "Comment for the student", h("textarea", { value: m.comment || "", oninput: (ev) => (m.comment = ev.target.value) }))));
