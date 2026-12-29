@@ -82,7 +82,10 @@ export function requireRole(...roles) {
     const stop = onAuthStateChanged(auth, async (u) => {
       stop();
       if (!u) return location.replace("index.html");
-      const snap = await fs.getDoc(ref("users", u.uid));
+      let snap;
+      try { snap = await fs.getDoc(ref("users", u.uid)); } catch (e) {
+        return fill($("#app"), h("main.card", h("h1", "The page did not open"), h("p", why(e)), h("button.main", { onclick: () => location.reload() }, "Try again")));
+      }
       const user = snap.exists() ? { uid: u.uid, ...snap.data() } : null;
       if (recordProblem(user)) return logout();
       if (!roles.includes(user.role)) return location.replace(homeOf(user));
@@ -151,7 +154,7 @@ const REASONS = {
 export const why = (e) => REASONS[e.code] || e.message || String(e);
 /** Wraps a click handler: the button is off while it works, and errors are shown. */
 export const act = (fn) => async (ev) => {
-  const b = ev?.currentTarget;
+  const at = ev?.currentTarget, b = at?.tagName === "FORM" ? at.querySelector("button.main") : at; // a form must not be sent twice
   if (b) b.disabled = true;
   try { await fn(ev); } catch (e) { console.error(e); toast(why(e), true); } finally { if (b) b.disabled = false; }
 };

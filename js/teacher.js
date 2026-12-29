@@ -21,7 +21,9 @@ let exam, rooms = {}, entries = [], stops = [], tab = "rooms", code = "";
 async function openExam(id) {
   stops.forEach((f) => f());
   Object.values(speakers).forEach((s) => s.pause());
-  exam = exams.find((e) => e.id === id); rooms = {}; entries = [];
+  exam = exams.find((e) => e.id === id); rooms = {}; entries = []; code = "";
+  tab = "rooms"; // a marking list left open would belong to the other exam
+  draw();
   const bad = (e) => toast(why(e), true);
   stops = [
     onSnapshot(ref("exams", id), (s) => { if (s.exists()) { exam = { id, ...s.data() }; draw(); } }, bad),
@@ -41,7 +43,9 @@ async function openExam(id) {
       }
       entries = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).sort((a, b) => a.name.localeCompare(b.name)); draw(); }, bad)
   ];
-  code = (await getDoc(ref("exams", id, "private", "code"))).data()?.code || "";
+  const found = (await getDoc(ref("exams", id, "private", "code"))).data()?.code || "";
+  if (exam?.id !== id) return;
+  code = found;
   draw();
 }
 setInterval(() => { if (tab === "rooms") tickTimers(); }, 1000);
@@ -49,12 +53,20 @@ setInterval(() => { if (tab === "rooms") draw(); }, 30000); // refreshes who is 
 
 const setStatus = (status) => act(async () => {
   if (status === "finished" && !confirm("Close this exam for every cabinet? Students will not be able to continue.")) return;
-  await updateDoc(ref("exams", exam.id), { status });
+  const b = writeBatch(db);
+  b.update(ref("exams", exam.id), { status });
+  if (status === "finished") {
+    Object.values(speakers).forEach((a) => a.pause());
+    // Cabinets whose time ran out are closed too, so their questions can no longer be opened.
+    for (const [id, r] of Object.entries(rooms)) if (r.state === "running" && over(id)) b.update(roomRef(id), { state: "ended", endedAt: serverTimestamp() });
+  }
+  await b.commit();
 });
 // The cards are redrawn whenever a student's device reports. Not between press and release, or the click would be lost.
-let pressed = false, waiting = false;
-document.addEventListener("pointerdown", () => { pressed = true; });
-for (const x of ["pointerup", "pointercancel"]) document.addEventListener(x, () => setTimeout(() => { pressed = false; if (waiting) draw(); }, 50));
+let pressed = false, waiting = false, letGo;
+const release = (ms) => { clearTimeout(letGo); letGo = setTimeout(() => { pressed = false; if (waiting) draw(); }, ms); };
+document.addEventListener("pointerdown", () => { pressed = true; release(1500); }); // a list swallows the release, so never wait longer
+for (const x of ["pointerup", "pointercancel"]) document.addEventListener(x, () => release(50));
 function draw() {
   myBar.hidden = tab === "mark" || !exam;
   if (myBar.hidden) return;
@@ -164,29 +176,37 @@ function tickTimers() {
 const keys = {}; // variant id -> its answer key, loaded once
 const keyOf = (id) => (keys[id] ??= getDoc(ref("variants", id, "private", "key")).then((k) => (k.exists() ? JSON.parse(k.data().json) : {})));
 /** True when the student's cabinet has completely finished a section. */
-const sectionOver = (e, s) => { const r = rooms[e.room]; return !!r && (r.done || []).includes(s) && (r.section !== s || over(e.room)); };
+const sectionOver = (e, s) => { const r = rooms[e.room]; return !!r && (r.done || []).includes(s) && (r.section !== s || exam.status === "finished" || over(e.room)); };
 const blank = () => ({ fixes: { listening: {}, reading: {} }, tasks: { 1: {}, 2: {} }, comment: "", correct: {}, listening: null, reading: null, writing: null, speaking: null, overall: null, released: false });
 const about = (e) => ({ uid: e.uid, studentId: e.studentId, name: e.name, examId: exam.id, examTitle: exam.title, examDate: exam.date, markedBy: user.name, markedAt: serverTimestamp() });
-/** Listening and Reading marked from the answer keys. Nothing is saved or shown to the student here. */
-async function autoMark(e) {
-  const m = blank();
-  await Promise.all(["listening", "reading"].filter((s) => sectionOver(e, s)).map(async (s) => {
+/**
+ * Listening and Reading marked from the answer keys. Nothing is saved or shown to the student here.
+ * `old`: marks saved earlier, for example Writing marked before Reading was over. Bands already in them are kept.
+ */
+async function autoMark(e, old) {
+  const m = { ...blank(), ...structuredClone(old || {}) };
+  if (m.released) return m;
+  await Promise.all(["listening", "reading"].filter((s) => typeof m[s] !== "number").map(async (s) => {
+    if (!sectionOver(e, s)) { delete m.correct[s]; return; }
     const [a, key] = await Promise.all([getDoc(ref("entries", e.id, "answers", s)), keyOf(e.variants[s])]);
-    m.correct[s] = check(key, a.data()?.answers || {}).filter((x) => x.ok).length;
+    m.correct[s] = check(key, a.data()?.answers || {}, m.fixes[s]).filter((x) => x.ok).length;
     m[s] = bandOf(s, m.correct[s]);
   }));
+  m.overall = overall(m);
   return m;
 }
 const loadMarks = async () => Object.fromEntries((await getDocs(query(col("marks"), where("examId", "==", exam.id)))).docs.map((d) => [d.id, d.data()]));
 
 async function drawMarking() {
   myBar.hidden = true;
+  const examId = exam.id;
+  for (const id of Object.keys(keys)) delete keys[id]; // a key may have been replaced on the Admin page
   const back = h("button", { onclick: () => { tab = "rooms"; draw(); } }, "Back to cabinets");
   fill(view, back, h("p.note", "Marking Listening and Reading…"));
   try {
     const saved = await loadMarks();
-    const marks = Object.fromEntries(await Promise.all(entries.map(async (e) => [e.id, saved[e.id] || await autoMark(e)])));
-    if (tab !== "mark") return;
+    const marks = Object.fromEntries(await Promise.all(entries.map(async (e) => [e.id, await autoMark(e, saved[e.id])])));
+    if (tab !== "mark" || exam?.id !== examId) return;
     const n = (v) => (typeof v === "number" ? v.toFixed(1) : "–");
     const auto = (m, s) => h("td", typeof m[s] === "number" ? n(m[s]) : m.correct?.[s] === undefined ? "–" : h("span.bad", "Enter band"),
       m.correct?.[s] !== undefined && h("div.note", `${m.correct[s]} correct`));
@@ -195,12 +215,12 @@ async function drawMarking() {
     const publish = act(async () => {
       // Read again first, so marks that another teacher has just saved are never replaced.
       const latest = await loadMarks();
-      const list = ready.map((e) => [e, latest[e.id] || marks[e.id]]).filter(([, m]) => !m.released && complete(m));
+      const list = (await Promise.all(ready.map(async (e) => [e, await autoMark(e, latest[e.id])]))).filter(([, m]) => !m.released && complete(m));
       const part = list.filter(([, m]) => typeof m.overall !== "number").length;
       if (!list.length) return drawMarking();
       if (!confirm(`Show results to ${list.length} student(s)?` + (part ? ` ${part} of them have no Writing or Speaking band yet. They will see a dash there until you add it.` : ""))) return;
       const b = writeBatch(db);
-      for (const [e, m] of list) latest[e.id] ? b.update(ref("marks", e.id), { released: true }) : b.set(ref("marks", e.id), { ...m, ...about(e), released: true });
+      for (const [e, m] of list) latest[e.id] ? b.update(ref("marks", e.id), { listening: m.listening, reading: m.reading, correct: m.correct, overall: m.overall, released: true }) : b.set(ref("marks", e.id), { ...m, ...about(e), released: true });
       await b.commit();
       toast("Published."); drawMarking();
     });
@@ -222,6 +242,10 @@ async function markOne(e, old) {
   const num = (value, label, on, max = 9) => h("input.bandbox", { type: "number", min: "0", max: String(max), step: "0.5", "aria-label": label, value: value ?? "", oninput: (ev) => { on(ev.target.value === "" ? null : +ev.target.value); totals(); } });
   const sum = h("div.bands");
   const auto = (s, data) => {
+    if (!sectionOver(e, s) && typeof m[s] !== "number") {
+      delete m.correct[s];
+      return h("section.panel", h("h2", TITLE[s]), h("p.note", "This section is not finished yet. Its band is calculated when it is over."));
+    }
     const box = h("div");
     const paint = () => {
       const rows = check(data.key, data.answers, m.fixes[s]);
@@ -249,6 +273,8 @@ async function markOne(e, old) {
     fill(sum, [...SECTIONS, "speaking", "overall"].map((s) => h("div.band", h("span", TITLE[s] || s[0].toUpperCase() + s.slice(1)), h("b", typeof m[s] === "number" ? m[s].toFixed(1) : "–"))));
   };
   const save = (released) => act(async () => {
+    const wrong = view.querySelector(".bandbox:invalid");
+    if (wrong) { wrong.focus(); throw new Error(`"${wrong.getAttribute("aria-label")}" must be from 0 to 9, in steps of 0.5.`); }
     await setDoc(ref("marks", e.id), { ...m, ...about(e), released });
     toast(released ? "Published. The student can see the result." : "Saved. The student cannot see it yet.");
     m.released = released; drawMarking();

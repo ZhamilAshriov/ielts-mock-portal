@@ -75,22 +75,20 @@ async function joinForm(taken) {
 }
 
 /* ---------- following the teacher ---------- */
-let beat, lastWarn = 0;
+let lastWarn = 0;
 function enter() {
   updateDoc(ref("users", user.uid), { activeEntry: entryId }).catch(() => {});
-  let stopRoom;
   onSnapshot(ref("entries", entryId), (s) => {
     const first = !entry;
     entry = s.data({ serverTimestamps: "estimate" });
     if (!entry) return location.replace("hub.html");
     if (first) {
-      stopRoom = onSnapshot(ref("exams", examId, "rooms", entry.room), (r) => { room = r.data({ serverTimestamps: "estimate" }); update(); }, lost);
-      beat = setInterval(heartbeat, 60000);
+      onSnapshot(ref("exams", examId, "rooms", entry.room), (r) => { room = r.data({ serverTimestamps: "estimate" }); update(); }, lost);
+      setInterval(heartbeat, 60000);
     }
-    if (entry.banned) stopRoom?.();
     if (room) update();
   }, lost);
-  onSnapshot(ref("exams", examId), (s) => { exam = s.data(); if (room) update(); }, lost);
+  onSnapshot(ref("exams", examId), (s) => { exam = s.data(); if (!exam) return location.replace("hub.html"); if (room) update(); }, lost);
   setInterval(tick, 500);
 }
 const lost = (e) => { console.error(e); toast(why(e), true); };
@@ -125,8 +123,8 @@ function raiseAlarm(title, text) {
 function clearAlarm() { alarm?.remove(); alarm = null; app.inert = false; }
 
 function update() {
-  if (entry.banned) { close(); clearInterval(beat); return fill(app, card("You have been removed from this exam", h("p", "Please speak to your teacher."))); }
-  if (exam.status === "finished") { close(); stopGuard?.(); return fill(app, card("The exam is over", h("p", "Your answers are saved. Your teacher will publish the results."), h("a.button.main", { href: "hub.html" }, "Go to my page"))); }
+  if (entry.banned) { close(); return fill(app, card("You have been removed from this exam", h("p", "Please speak to your teacher."))); }
+  if (exam.status === "finished") { close(); stopGuard?.(); stopGuard = null; return fill(app, card("The exam is over", h("p", "Your answers are saved. Your teacher will publish the results."), h("a.button.main", { href: "hub.html" }, "Go to my page"))); }
   if (!armed) return armScreen();
   const running = room.state === "running" && now() < deadline(room, entry.extraMin[room.section]);
   if (running && live?.section !== room.section) { close(); open(room.section); }
@@ -218,7 +216,9 @@ function playListening(url, box) {
 
 /* ---------- a section ---------- */
 const storeKey = (s) => `exam:${entryId}:${s}`;
-const keepLocal = () => localStorage.setItem(storeKey(live.section), JSON.stringify({ answers: live.answers, marks: live.marks, notes: live.notes, savedAt: live.savedAt }));
+const keepLocal = () => {
+  try { localStorage.setItem(storeKey(live.section), JSON.stringify({ answers: live.answers, marks: live.marks, notes: live.notes, savedAt: live.savedAt })); } catch { /* storage is full or off: answers still go to the server */ }
+};
 const answeredCount = () => Object.values(live.answers).filter((v) => v?.length).length;
 
 async function open(section) {
@@ -278,6 +278,9 @@ function close() {
   if (!live) return;
   save();
   live = null;
+  $("#pop")?.remove();
+  document.querySelector(".cover")?.remove();
+  covered = false;
   clearAlarm();
   dropSound();
 }
