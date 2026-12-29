@@ -4,6 +4,7 @@ import {
 } from "./db.js";
 import { bandOf, check, CRITERIA, writingBand, overall, words } from "./marking.js";
 import { rich } from "./questions.js";
+import { essay, prepare } from "./essay.js";
 import { unlockBeep, softBeep } from "./beep.js";
 
 document.addEventListener("click", unlockBeep);
@@ -199,6 +200,7 @@ const loadMarks = async () => Object.fromEntries((await getDocs(query(col("marks
 
 async function drawMarking() {
   myBar.hidden = true;
+  prepare();
   const examId = exam.id;
   for (const id of Object.keys(keys)) delete keys[id]; // a key may have been replaced on the Admin page
   const back = h("button", { onclick: () => { tab = "rooms"; draw(); } }, "Back to cabinets");
@@ -265,7 +267,7 @@ async function markOne(e, old) {
   const tasks = [1, 2].map((t) => {
     const text = W.answers[t] || "", part = W.content.parts[t - 1];
     return h("section.panel", h("h2", `Writing Task ${t}`), part && h("details", h("summary", "Show the task"), rich(part.text), part.image && h("img.figure", { src: part.image, alt: "" })),
-      h("p.note", `${words(text)} words`), h("div.essaytext", text || "No answer"),
+      h("p.note", `${words(text)} words`), essay(text),
       h("div.criteria", CRITERIA.map(([c, name]) => h("label", name, num(m.tasks[t][c], `Task ${t} ${name}`, (v) => { if (v === null) delete m.tasks[t][c]; else m.tasks[t][c] = v; })))));
   });
   const totals = () => {
