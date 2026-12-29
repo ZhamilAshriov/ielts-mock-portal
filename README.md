@@ -10,6 +10,8 @@ A website for IELTS mock tests. No building or installing: the files run as they
 | `teacher.html` | Teachers: cabinets, timers, extra time, bans, recordings, marking |
 | `admin.html` | Zhamil only: students, teachers, exams, variants |
 
+On the marking page, likely spelling and grammar mistakes in essays are underlined. The checker is [Harper](https://github.com/automattic/harper) 3.2.0 (Apache 2.0 license, in `vendor/harper`). It runs in the teacher's browser and sends the essay nowhere.
+
 ## First setup
 
 **1. Create a Firebase project** at https://console.firebase.google.com. Use a new project, so the old website keeps working. The free plan is enough to start.
