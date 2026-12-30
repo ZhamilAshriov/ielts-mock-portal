@@ -17,12 +17,13 @@ const picker = h("select", { "aria-label": "Exam", onchange: () => openExam(pick
 const view = h("div");
 fill(app, topbar(user, links), h("main.page.wide", h("div.toolbar", h("h1", "Exam control"), picker), view));
 
-let exam, rooms = {}, entries = [], stops = [], tab = "rooms", code = "";
+let exam, rooms = {}, entries = [], stops = [], tab = "rooms", code = "", onlyVariant = "";
 
 async function openExam(id) {
   stops.forEach((f) => f());
   Object.values(speakers).forEach((s) => s.pause());
   exam = exams.find((e) => e.id === id); rooms = {}; entries = []; code = "";
+  onlyVariant = "";
   tab = "rooms"; // a marking list left open would belong to the other exam
   draw();
   const bad = (e) => toast(why(e), true);
@@ -198,6 +199,14 @@ async function autoMark(e, old) {
 }
 const loadMarks = async () => Object.fromEntries((await getDocs(query(col("marks"), where("examId", "==", exam.id)))).docs.map((d) => [d.id, d.data()]));
 
+const writingTitle = (e) => variants[e.variants?.writing]?.title || "Other Writing variant";
+/** The exam's students as one list for each Writing variant: [{ id, title, list }], in the order of the titles. */
+function byWriting() {
+  const groups = {};
+  for (const e of entries) { const id = e.variants?.writing || "none"; (groups[id] ||= { id, title: writingTitle(e), list: [] }).list.push(e); }
+  return Object.values(groups).sort((a, b) => a.title.localeCompare(b.title, "en", { numeric: true }));
+}
+
 async function drawMarking() {
   myBar.hidden = true;
   prepare();
@@ -226,11 +235,18 @@ async function drawMarking() {
       await b.commit();
       toast("Published."); drawMarking();
     });
+    const row = (e) => { const m = marks[e.id]; return h("tr", { class: e.banned ? "banned" : "" }, h("td", h("b", e.name)), auto(m, "listening"), auto(m, "reading"), ["writing", "speaking", "overall"].map((s) => h("td", n(m[s]))),
+      h("td", m.released ? "Yes" : "No"), h("td.actions", h("button.small", { onclick: act(() => markOne(e, saved[e.id])) }, saved[e.id] ? "Open" : "Mark"))); };
+    const groups = byWriting(), lists = h("div");
+    if (!groups.some((g) => g.id === onlyVariant)) onlyVariant = "";
+    const paint = () => fill(lists,
+      groups.length > 1 && h("div.toolbar", [{ id: "", title: "All variants", list: entries }, ...groups].map((g) => h("button.tab", { "aria-pressed": String(g.id === onlyVariant), onclick: () => { onlyVariant = g.id; paint(); } }, `${g.title} (${g.list.length})`))),
+      groups.filter((g) => !onlyVariant || g.id === onlyVariant).map((g) => h("section.panel.variantlist", h("div.toolbar", h("h2", g.title), h("span.note", `${g.list.length} student(s), Writing marked: ${g.list.filter((e) => typeof marks[e.id].writing === "number").length}`)),
+        h("div.scroll", h("table", h("tr", ["Student", "Listening", "Reading", "Writing", "Speaking", "Overall", "Published", ""].map((x) => h("th", x))), g.list.map(row))))));
     fill(view, h("div.toolbar", back, h("span.grow"), h("button.main", { disabled: !ready.length, onclick: publish }, `Publish ${ready.length} result(s)`)),
-      h("p.note", "Listening and Reading bands are calculated automatically when the section is over. Students see nothing until you publish."),
-      h("div.scroll", h("table", h("tr", ["Student", "Listening", "Reading", "Writing", "Speaking", "Overall", "Published", ""].map((x) => h("th", x))),
-        entries.map((e) => { const m = marks[e.id]; return h("tr", { class: e.banned ? "banned" : "" }, h("td", h("b", e.name)), auto(m, "listening"), auto(m, "reading"), ["writing", "speaking", "overall"].map((s) => h("td", n(m[s]))),
-          h("td", m.released ? "Yes" : "No"), h("td.actions", h("button.small", { onclick: act(() => markOne(e, saved[e.id])) }, saved[e.id] ? "Open" : "Mark"))); }))));
+      h("p.note", "Listening and Reading bands are calculated automatically when the section is over. Students see nothing until you publish. The Publish button covers all the lists."),
+      lists);
+    paint();
   } catch (e) { fill(view, back, h("p.bad", why(e))); }
 }
 
@@ -282,7 +298,7 @@ async function markOne(e, old) {
     m.released = released; drawMarking();
   });
   fill(view, h("div.toolbar.noprint", h("button", { onclick: drawMarking }, "Back to list"), h("span.grow"), h("button", { onclick: () => print() }, "Print or save PDF"), h("button", { onclick: save(false) }, m.released ? "Save and hide" : "Save"), h("button.main", { onclick: save(true) }, m.released ? "Save changes" : "Save and publish")),
-    h("h1", e.name), h("p", `${exam.title}, ${dateText(exam.date)}`), sum, auto("listening", L), auto("reading", R), tasks,
+    h("h1", e.name), h("p", `${exam.title}, ${dateText(exam.date)}. `, h("b", writingTitle(e))), sum, auto("listening", L), auto("reading", R), tasks,
     h("section.panel", h("h2", "Speaking and comment"), h("label", "Speaking band (taken offline)", num(m.speaking, "Speaking band", (v) => (m.speaking = v))),
       h("label", "Comment for the student", h("textarea", { value: m.comment || "", oninput: (ev) => (m.comment = ev.target.value) }))));
   totals();
