@@ -191,8 +191,9 @@ async function autoMark(e, old) {
   await Promise.all(["listening", "reading"].filter((s) => typeof m[s] !== "number").map(async (s) => {
     if (!sectionOver(e, s)) { delete m.correct[s]; return; }
     const [a, key] = await Promise.all([getDoc(ref("entries", e.id, "answers", s)), keyOf(e.variants[s])]);
-    m.correct[s] = check(key, a.data()?.answers || {}, m.fixes[s]).filter((x) => x.ok).length;
-    m[s] = bandOf(s, m.correct[s]);
+    const rows = check(key, a.data()?.answers || {}, m.fixes[s]);
+    m.correct[s] = rows.filter((x) => x.ok).length;
+    m[s] = bandOf(s, rows);
   }));
   m.overall = overall(m);
   return m;
@@ -219,7 +220,7 @@ async function drawMarking() {
     const marks = Object.fromEntries(await Promise.all(entries.map(async (e) => [e.id, await autoMark(e, saved[e.id])])));
     if (tab !== "mark" || exam?.id !== examId) return;
     const n = (v) => (typeof v === "number" ? v.toFixed(1) : "–");
-    const auto = (m, s) => h("td", typeof m[s] === "number" ? n(m[s]) : m.correct?.[s] === undefined ? "–" : h("span.bad", "Enter band"),
+    const auto = (m, s) => h("td", typeof m[s] === "number" ? n(m[s]) : m.correct?.[s] === undefined ? "–" : h("span.bad", "No answers"),
       m.correct?.[s] !== undefined && h("div.note", `${m.correct[s]} correct`));
     const complete = (m) => typeof m.listening === "number" && typeof m.reading === "number";
     const ready = entries.filter((e) => !e.banned && !marks[e.id].released && complete(marks[e.id]));
@@ -269,10 +270,10 @@ async function markOne(e, old) {
       const rows = check(data.key, data.answers, m.fixes[s]);
       const right = rows.filter((r) => r.ok).length;
       m.correct = { ...m.correct, [s]: right };
-      const byTable = bandOf(s, right);
+      const byTable = bandOf(s, rows);
       const field = num(m[s] ?? byTable, `${TITLE[s]} band`, (v) => (m[s] = v));
       m[s] ??= byTable;
-      fill(box, h("div.toolbar", h("b", `${right} of ${rows.length} correct`), h("label.inline", "Band", field), byTable === null && h("span.bad", "Below your table: enter the band yourself.")),
+      fill(box, h("div.toolbar", h("b", `${right} of ${rows.length} correct`), h("label.inline", "Band", field), byTable === null && h("span.bad", "No answers were saved. If the student took this section, enter the band yourself.")),
         h("details", h("summary", "Check answers one by one"), h("table", h("tr", ["No.", "Student wrote", "Key", "Correct"].map((x) => h("th", x))),
           rows.map((r) => h("tr", { class: r.ok ? "" : "wrong" }, h("td", String(r.n)), h("td", r.given || "–"), h("td", r.correct),
             h("td", h("input", { type: "checkbox", checked: r.ok, "aria-label": `Question ${r.n} correct`, onchange: (ev) => { m.fixes[s][r.n] = ev.target.checked; m[s] = null; const open = box.querySelector("details").open; paint(); box.querySelector("details").open = open; totals(); } })))))));
@@ -280,10 +281,12 @@ async function markOne(e, old) {
     paint();
     return h("section.panel", h("h2", TITLE[s]), box);
   };
+  const copy = (text, done) => act(async () => { await navigator.clipboard.writeText(text); toast(done); });
+  const written = [1, 2].filter((t) => (W.answers[t] || "").trim());
   const tasks = [1, 2].map((t) => {
     const text = W.answers[t] || "", part = W.content.parts[t - 1];
     return h("section.panel", h("h2", `Writing Task ${t}`), part && h("details", h("summary", "Show the task"), rich(part.text), part.image && h("img.figure", { src: part.image, alt: "" })),
-      h("p.note", `${words(text)} words`), essay(text),
+      h("div.toolbar.essayhead", h("span.note", `${words(text)} words`), text.trim() && h("button.small.noprint", { onclick: copy(text, `Task ${t} essay copied.`) }, "Copy essay")), essay(text),
       h("div.criteria", CRITERIA.map(([c, name]) => h("label", name, num(m.tasks[t][c], `Task ${t} ${name}`, (v) => { if (v === null) delete m.tasks[t][c]; else m.tasks[t][c] = v; })))));
   });
   const totals = () => {
@@ -297,7 +300,8 @@ async function markOne(e, old) {
     toast(released ? "Published. The student can see the result." : "Saved. The student cannot see it yet.");
     m.released = released; drawMarking();
   });
-  fill(view, h("div.toolbar.noprint", h("button", { onclick: drawMarking }, "Back to list"), h("span.grow"), h("button", { onclick: () => print() }, "Print or save PDF"), h("button", { onclick: save(false) }, m.released ? "Save and hide" : "Save"), h("button.main", { onclick: save(true) }, m.released ? "Save changes" : "Save and publish")),
+  fill(view, h("div.toolbar.noprint", h("button", { onclick: drawMarking }, "Back to list"), h("span.grow"), written.length > 1 && h("button", { onclick: copy(written.map((t) => `Writing Task ${t}\n\n${W.answers[t]}`).join("\n\n\n"), "Both essays copied.") }, "Copy both essays"),
+      h("button", { onclick: () => print() }, "Print or save PDF"), h("button", { onclick: save(false) }, m.released ? "Save and hide" : "Save"), h("button.main", { onclick: save(true) }, m.released ? "Save changes" : "Save and publish")),
     h("h1", e.name), h("p", `${exam.title}, ${dateText(exam.date)}. `, h("b", writingTitle(e))), sum, auto("listening", L), auto("reading", R), tasks,
     h("section.panel", h("h2", "Speaking and comment"), h("label", "Speaking band (taken offline)", num(m.speaking, "Speaking band", (v) => (m.speaking = v))),
       h("label", "Comment for the student", h("textarea", { value: m.comment || "", oninput: (ev) => (m.comment = ev.target.value) }))));
