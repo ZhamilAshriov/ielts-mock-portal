@@ -17,13 +17,13 @@ const picker = h("select", { "aria-label": "Exam", onchange: () => openExam(pick
 const view = h("div");
 fill(app, topbar(user, links), h("main.page.wide", h("div.toolbar", h("h1", "Exam control"), picker), view));
 
-let exam, rooms = {}, entries = [], stops = [], tab = "rooms", code = "", onlyVariant = "";
+let exam, rooms = {}, entries = [], stops = [], tab = "rooms", code = "", filters = {};
 
 async function openExam(id) {
   stops.forEach((f) => f());
   Object.values(speakers).forEach((s) => s.pause());
   exam = exams.find((e) => e.id === id); rooms = {}; entries = []; code = "";
-  onlyVariant = "";
+  filters = {};
   tab = "rooms"; // a marking list left open would belong to the other exam
   draw();
   const bad = (e) => toast(why(e), true);
@@ -200,13 +200,13 @@ async function autoMark(e, old) {
 }
 const loadMarks = async () => Object.fromEntries((await getDocs(query(col("marks"), where("examId", "==", exam.id)))).docs.map((d) => [d.id, d.data()]));
 
-const writingTitle = (e) => variants[e.variants?.writing]?.title || "Other Writing variant";
-/** The exam's students as one list for each Writing variant: [{ id, title, list }], in the order of the titles. */
-function byWriting() {
-  const groups = {};
-  for (const e of entries) { const id = e.variants?.writing || "none"; (groups[id] ||= { id, title: writingTitle(e), list: [] }).list.push(e); }
-  return Object.values(groups).sort((a, b) => a.title.localeCompare(b.title, "en", { numeric: true }));
-}
+const variantTitle = (e, s) => variants[e.variants?.[s]]?.title || `Unknown ${TITLE[s]} variant`;
+/** The filters above the marking list: name, the student's value, and how that value is shown. */
+const FILTERS = [
+  ["Writing", (e) => e.variants?.writing || "none", (e) => variantTitle(e, "writing")],
+  ["Reading", (e) => e.variants?.reading || "none", (e) => variantTitle(e, "reading")],
+  ["Cabinet", (e) => String(e.room), (e) => rooms[e.room]?.name || `Cabinet ${e.room}`],
+];
 
 async function drawMarking() {
   myBar.hidden = true;
@@ -236,17 +236,29 @@ async function drawMarking() {
       await b.commit();
       toast("Published."); drawMarking();
     });
-    const row = (e) => { const m = marks[e.id]; return h("tr", { class: e.banned ? "banned" : "" }, h("td", h("b", e.name)), auto(m, "listening"), auto(m, "reading"), ["writing", "speaking", "overall"].map((s) => h("td", n(m[s]))),
+    const row = (e) => { const m = marks[e.id]; return h("tr", { class: e.banned ? "banned" : "" }, h("td", h("b", e.name), h("div.note", FILTERS.map(([, , title]) => title(e)).join(", "))), auto(m, "listening"), auto(m, "reading"), ["writing", "speaking", "overall"].map((s) => h("td", n(m[s]))),
       h("td", m.released ? "Yes" : "No"), h("td.actions", h("button.small", { onclick: act(() => markOne(e, saved[e.id])) }, saved[e.id] ? "Open" : "Mark"))); };
-    const groups = byWriting(), lists = h("div");
-    if (!groups.some((g) => g.id === onlyVariant)) onlyVariant = "";
-    const paint = () => fill(lists,
-      groups.length > 1 && h("div.toolbar", [{ id: "", title: "All variants", list: entries }, ...groups].map((g) => h("button.tab", { "aria-pressed": String(g.id === onlyVariant), onclick: () => { onlyVariant = g.id; paint(); } }, `${g.title} (${g.list.length})`))),
-      groups.filter((g) => !onlyVariant || g.id === onlyVariant).map((g) => h("section.panel.variantlist", h("div.toolbar", h("h2", g.title), h("span.note", `${g.list.length} student(s), Writing marked: ${g.list.filter((e) => typeof marks[e.id].writing === "number").length}`)),
-        h("div.scroll", h("table", h("tr", ["Student", "Listening", "Reading", "Writing", "Speaking", "Overall", "Published", ""].map((x) => h("th", x))), g.list.map(row))))));
+    const list = h("div"), count = h("span.note", { "aria-live": "polite" });
+    const selects = FILTERS.map(([name, value, title]) => {
+      const options = {}; // value: [title, number of students]
+      for (const e of entries) (options[value(e)] ||= [title(e), 0])[1]++;
+      if (!(filters[name] in options)) filters[name] = "";
+      const el = h("select", { "aria-label": name, onchange: () => { filters[name] = el.value; paint(); } }, h("option", { value: "" }, "All"),
+        Object.entries(options).sort(([, a], [, b]) => a[0].localeCompare(b[0], "en", { numeric: true })).map(([v, [text, k]]) => h("option", { value: v }, `${text} (${k})`)));
+      el.value = filters[name];
+      return h("label.inline", name, el);
+    });
+    const reset = h("button.small", { onclick: () => { filters = {}; selects.forEach((l) => (l.querySelector("select").value = "")); paint(); } }, "Show everyone");
+    const paint = () => {
+      const shown = entries.filter((e) => FILTERS.every(([name, value]) => !filters[name] || value(e) === filters[name]));
+      reset.hidden = !FILTERS.some(([name]) => filters[name]);
+      count.textContent = `Showing ${shown.length} of ${entries.length} students. Writing marked: ${shown.filter((e) => typeof marks[e.id].writing === "number").length}.`;
+      fill(list, shown.length ? h("div.scroll", h("table", h("tr", ["Student", "Listening", "Reading", "Writing", "Speaking", "Overall", "Published", ""].map((x) => h("th", x))), shown.map(row)))
+        : h("p.note", entries.length ? "No students match these filters." : "No students have entered this exam."));
+    };
     fill(view, h("div.toolbar", back, h("span.grow"), h("button.main", { disabled: !ready.length, onclick: publish }, `Publish ${ready.length} result(s)`)),
-      h("p.note", "Listening and Reading bands are calculated automatically when the section is over. Students see nothing until you publish. The Publish button covers all the lists."),
-      lists);
+      h("p.note", "Listening and Reading bands are calculated automatically when the section is over. Students see nothing until you publish. The Publish button covers the whole exam, also when a filter is on."),
+      h("div.toolbar.filters", selects, reset), h("p", count), list);
     paint();
   } catch (e) { fill(view, back, h("p.bad", why(e))); }
 }
@@ -302,7 +314,7 @@ async function markOne(e, old) {
   });
   fill(view, h("div.toolbar.noprint", h("button", { onclick: drawMarking }, "Back to list"), h("span.grow"), written.length > 1 && h("button", { onclick: copy(written.map((t) => `Writing Task ${t}\n\n${W.answers[t]}`).join("\n\n\n"), "Both essays copied.") }, "Copy both essays"),
       h("button", { onclick: () => print() }, "Print or save PDF"), h("button", { onclick: save(false) }, m.released ? "Save and hide" : "Save"), h("button.main", { onclick: save(true) }, m.released ? "Save changes" : "Save and publish")),
-    h("h1", e.name), h("p", `${exam.title}, ${dateText(exam.date)}. `, h("b", writingTitle(e))), sum, auto("listening", L), auto("reading", R), tasks,
+    h("h1", e.name), h("p", `${exam.title}, ${dateText(exam.date)}. `, h("b", variantTitle(e, "writing"))), sum, auto("listening", L), auto("reading", R), tasks,
     h("section.panel", h("h2", "Speaking and comment"), h("label", "Speaking band (taken offline)", num(m.speaking, "Speaking band", (v) => (m.speaking = v))),
       h("label", "Comment for the student", h("textarea", { value: m.comment || "", oninput: (ev) => (m.comment = ev.target.value) }))));
   totals();
