@@ -1,10 +1,20 @@
-// Lowest number of correct answers for each band, from the centre's own table.
+// Lowest number of correct answers for each band. From 13 up: the centre's own table.
+// From 4 to 12: published tables, https://ielts.idp.com/uae/results/scores/reading for Reading and
+// https://ielts.com.au/australia/results/ielts-band-scores/listening-band-score (11-12) with
+// https://examenglish.com/IELTS/IELTS_Band_Scores.html (4-10) for Listening.
+// Below 4 no published table was found: 3 is band 2 and fewer is band 1, "a few isolated words".
 const BANDS = {
-  listening: [[39, 9], [37, 8.5], [35, 8], [32, 7.5], [30, 7], [26, 6.5], [23, 6], [18, 5.5], [16, 5], [13, 4.5]],
-  reading: [[39, 9], [37, 8.5], [35, 8], [33, 7.5], [30, 7], [27, 6.5], [23, 6], [19, 5.5], [15, 5], [13, 4.5]]
+  listening: [[39, 9], [37, 8.5], [35, 8], [32, 7.5], [30, 7], [26, 6.5], [23, 6], [18, 5.5], [16, 5], [13, 4.5], [11, 4], [8, 3.5], [6, 3], [4, 2.5], [3, 2], [0, 1]],
+  reading: [[39, 9], [37, 8.5], [35, 8], [33, 7.5], [30, 7], [27, 6.5], [23, 6], [19, 5.5], [15, 5], [13, 4.5], [10, 4], [8, 3.5], [6, 3], [4, 2.5], [3, 2], [0, 1]]
 };
-/** null when the score is below the centre's table: the examiner then enters the band. */
-export const bandOf = (section, correct) => BANDS[section].find(([min]) => correct >= min)?.[1] ?? null;
+/**
+ * The band for checked answers (the rows of `check`). null when the student answered nothing: they may have been
+ * absent, or their answers may not have arrived, so the examiner decides.
+ */
+export function bandOf(section, rows) {
+  const correct = rows.filter((r) => r.ok).length;
+  return correct || rows.some((r) => r.given && r.given !== "(same)") ? BANDS[section].find(([min]) => correct >= min)[1] : null;
+}
 
 const norm = (s) => String(s ?? "").normalize("NFKC").toLowerCase()
   .replace(/[‘’`´]/g, "'").replace(/[‐-–—]/g, "-").replace(/\s+/g, " ").trim().replace(/[.,;]+$/, "");

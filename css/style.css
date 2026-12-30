@@ -46,3 +46,4 @@ input.gap { width: 10rem; padding: .15rem .5rem; margin: 0 .2rem; } .gapbox { wh
 .slipup { text-decoration: underline wavy #2463c5 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; } .slipup.spell { text-decoration-color: #d9281a; } .essaytext .slipup { cursor: pointer; } .essaytext .slipup:hover { background: #ffe9a8; } .plain .slipup { text-decoration: none; cursor: auto; } .plain .slipup:hover { background: none; }
 /* the same column widths in every list, so the lists line up */
 .variantlist table { table-layout: fixed; min-width: 48rem; } .variantlist th:first-child { width: 28%; }
+.essayhead { margin: .5rem 0 0; }
